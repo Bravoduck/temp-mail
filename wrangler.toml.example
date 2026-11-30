@@ -1,0 +1,25 @@
+# Temp Mail deployment configuration.
+# Copy this file to wrangler.toml and fill in your own values.
+# wrangler.toml itself is git-ignored: it contains your database id.
+
+name = "temp-mail"
+main = "src/index.js"
+compatibility_date = "2025-10-08"
+
+[vars]
+# Domain that mailbox addresses are created on.
+DOMAIN = "example.com"
+# Address that receives forwarded copies. Leave empty to disable forwarding.
+FORWARD_TO = ""
+FORWARD_ENABLED = "true"
+AUTO_CREATE_ON_EMAIL = "true"
+MAX_EMAILS_PER_INBOX = "100"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "temp-mail-db"
+database_id = "00000000-0000-0000-0000-000000000000"
+
+# Optional Turso backend. When both secrets are set, Turso replaces D1:
+#   npx wrangler secret put TURSO_DATABASE_URL
+#   npx wrangler secret put TURSO_AUTH_TOKEN
