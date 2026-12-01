@@ -44,7 +44,7 @@ export class TempMailApp {
     }
 
     if (url.pathname === "/healthz") {
-      return json({ ok: true, service: "Bravoduck Mailbox Pro", time: nowIso() });
+      return json({ ok: true, service: "Temp Mail", time: nowIso() });
     }
 
     return htmlResponse(renderPage(cfg));

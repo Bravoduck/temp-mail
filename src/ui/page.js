@@ -19,7 +19,7 @@ export function renderPage(cfg) {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-  <title>Bravoduck Mail — Temp Mail @${domain}</title>
+  <title>Temp Mail @${domain}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
@@ -1405,7 +1405,7 @@ export function renderPage(cfg) {
         </svg>
       </div>
       <div class="brand-text">
-        <h1>Bravoduck Mail</h1>
+        <h1>Temp Mail</h1>
         <p data-i18n="brandSub"></p>
       </div>
     </div>
@@ -2010,9 +2010,9 @@ export function renderPage(cfg) {
       var fromUrl = usernameFromUrl();
       if (fromUrl) return fromUrl;
       try {
-        var p = parseMailboxInput(localStorage.getItem("bravoduck.pro.username") || "");
+        var p = parseMailboxInput(localStorage.getItem("tempmail.username") || "");
         if (!p.error && p.username && isValidUsername(p.username)) return p.username;
-        localStorage.removeItem("bravoduck.pro.username");
+        localStorage.removeItem("tempmail.username");
       } catch (_) {}
       return "";
     }
@@ -2038,14 +2038,14 @@ export function renderPage(cfg) {
     }
 
     var state = {
-      lang: localStorage.getItem("bravoduck.pro.lang") || "id",
+      lang: localStorage.getItem("tempmail.lang") || "id",
       username: loadStoredUsername(),
       emails: [],
       selectedId: null,
       selectedEmail: null,
       viewerMode: "html",
       remoteImages: false,
-      autoRefresh: localStorage.getItem("bravoduck.pro.autoRefresh") !== "false",
+      autoRefresh: localStorage.getItem("tempmail.autoRefresh") !== "false",
       statusMode: "idle",
       netDown: false,
       formError: "",
@@ -2057,8 +2057,8 @@ export function renderPage(cfg) {
       lastStats: null,
       selectMode: false,
       checkedIds: new Set(),
-      notifyEnabled: localStorage.getItem("bravoduck.pro.notify") === "true",
-      soundEnabled: localStorage.getItem("bravoduck.pro.sound") !== "false"
+      notifyEnabled: localStorage.getItem("tempmail.notify") === "true",
+      soundEnabled: localStorage.getItem("tempmail.sound") !== "false"
     };
 
     function authHeaders(extra) {
@@ -2201,7 +2201,7 @@ export function renderPage(cfg) {
 
     function saveSession(d) {
       state.username = d.username || state.username;
-      localStorage.setItem("bravoduck.pro.username", state.username);
+      localStorage.setItem("tempmail.username", state.username);
       updateUrl();
     }
 
@@ -2304,14 +2304,14 @@ export function renderPage(cfg) {
       if (!("Notification" in window)) { showToast(t("notifyUnsupported"), "warning"); return; }
       if (state.notifyEnabled) {
         state.notifyEnabled = false;
-        localStorage.setItem("bravoduck.pro.notify", "false");
+        localStorage.setItem("tempmail.notify", "false");
         showToast(t("notifyOff"));
       } else {
         var perm = Notification.permission;
         if (perm === "default") { try { perm = await Notification.requestPermission(); } catch (_) {} }
         if (perm === "granted") {
           state.notifyEnabled = true;
-          localStorage.setItem("bravoduck.pro.notify", "true");
+          localStorage.setItem("tempmail.notify", "true");
           showToast(t("notifyOn"));
         } else {
           showToast(t("notifyBlocked"), "warning");
@@ -2322,7 +2322,7 @@ export function renderPage(cfg) {
     }
     function toggleSound() {
       state.soundEnabled = !state.soundEnabled;
-      localStorage.setItem("bravoduck.pro.sound", String(state.soundEnabled));
+      localStorage.setItem("tempmail.sound", String(state.soundEnabled));
       if (state.soundEnabled) { ensureAudio(); playDing(); }
       showToast(t(state.soundEnabled ? "soundOn" : "soundOff"));
       updateActionButtons();
@@ -3037,7 +3037,7 @@ export function renderPage(cfg) {
 
     function setLang(lang) {
       state.lang = lang === "en" ? "en" : "id";
-      localStorage.setItem("bravoduck.pro.lang", state.lang);
+      localStorage.setItem("tempmail.lang", state.lang);
       document.documentElement.lang = state.lang;
       el("lang-id").classList.toggle("active", state.lang === "id");
       el("lang-en").classList.toggle("active", state.lang === "en");
@@ -3083,7 +3083,7 @@ export function renderPage(cfg) {
     });
     el("autoRefreshBtn").addEventListener("click", function () {
       state.autoRefresh = !state.autoRefresh;
-      localStorage.setItem("bravoduck.pro.autoRefresh", String(state.autoRefresh));
+      localStorage.setItem("tempmail.autoRefresh", String(state.autoRefresh));
       el("autoRefreshBtn").classList.toggle("active", state.autoRefresh);
       startAutoRefresh();
       showToast(state.autoRefresh ? t("autoOn") : t("autoOff"));
