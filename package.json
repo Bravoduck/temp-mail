@@ -1,16 +1,16 @@
 {
   "name": "temp-mail",
-  "version": "1.0.0",
-  "description": "Disposable mailboxes on your own domain, running on Cloudflare Workers and Email Routing.",
-  "type": "module",
+  "version": "2.0.0",
   "private": true,
+  "type": "module",
+  "description": "Disposable mailboxes on your own domain, running on Cloudflare Workers, Durable Objects and Email Routing.",
   "scripts": {
+    "test": "node test/smoke.mjs",
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "test": "node test/smoke.mjs"
+    "deploy": "wrangler deploy"
   },
+  "license": "MIT",
   "devDependencies": {
     "wrangler": "^4.0.0"
-  },
-  "license": "MIT"
+  }
 }

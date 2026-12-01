@@ -1,30 +1,28 @@
-# Security
+# Security Policy
 
-## Model
+## What protects what
 
-Temp Mail is a public, disposable mailbox service. Addresses are meant to
-be shared and thrown away, so the design assumes anyone may know an
-address exists. Within that model, the implementation protects three
-things:
+Temp Mail's model is deliberately simple, and this document states it
+plainly so nobody has to guess:
 
-- **The reader's browser.** Message HTML is sanitized before it is
-  rendered: active content is stripped, remote images are blocked by
-  default and loaded only on a per-message opt-in, and known tracker
-  pixels are hidden. API responses carry no-store cache headers.
-- **The operator's accounts.** Database credentials exist only as Worker
-  secrets (`TURSO_AUTH_TOKEN`, `TURSO_DATABASE_URL`). No credential, token
-  or private address is stored in this repository.
-- **The operator's private inbox.** Forwarding targets are configuration,
-  never code. A deployment that does not set `FORWARD_TO` forwards
-  nothing.
-
-Mailbox names that collide with service functions (for example `admin`
-or `api`) are reserved and cannot be registered. Message and inbox sizes
-are capped by configuration, and oversized input is truncated at those
-caps rather than processed without limit.
+- **Reading an inbox is public.** Knowing an address is enough to read
+  its mail. Never use a Temp Mail address for anything confidential;
+  one-time codes sent to it are visible to anyone with the address.
+- **Creating mailboxes and deleting mail require the access key**
+  (`ACCESS_KEY`), exchanged in the browser for a 24 hour session token
+  signed with the operator key (`ADMIN_KEY`). The operator key is also
+  accepted directly at every gate, so the operator cannot be locked
+  out.
+- **Abuse controls:** API rate limiting per IP, failure throttling and
+  audit logging on the key endpoint, an audit row (with a hashed IP)
+  for every delete, parameterized SQL everywhere, a strict HTML
+  sanitizer for message bodies, and an image proxy that refuses
+  private and reserved hosts.
 
 ## Reporting a vulnerability
 
-Open a private report through GitHub's security advisory flow on this
-repository, or contact the maintainer through the address on the GitHub
-profile. Please do not open a public issue for a security problem.
+If you find a problem, for example a way to delete mail without the
+key, escape the sanitizer, or reach internal addresses through the
+image proxy, please open a GitHub issue describing the impact and the
+reproduction steps. Do not include anyone's real mail or keys in the
+report.

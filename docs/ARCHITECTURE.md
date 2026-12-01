@@ -1,90 +1,67 @@
-# Architecture
+# Temp Mail Architecture
 
-Temp Mail is one Cloudflare Worker with two entry points: `fetch` for HTTP
-and `email` for inbound mail delivered by Email Routing. The code is
-organized in layers, and each layer depends only on the layers below it.
+Temp Mail is a Cloudflare Worker with two storage tiers and one rule:
+an inbox must open fast and update live, no matter where the reader is.
 
-## Layers
+## Components
 
-### Entry and wiring: `src/index.js`, `src/app.js`
+| Piece | Where | Responsibility |
+| --- | --- | --- |
+| Worker (`src/`) | Cloudflare edge | HTTP API, the inbox page, inbound mail handling |
+| MailboxDO | one Durable Object per mailbox | that mailbox's live mail, unread counts, WebSocket fan-out, archive outbox |
+| SQL database | D1, or Turso over HTTPS | mailbox registry, archive copy of all mail, audit log |
+| Email Routing | Cloudflare | delivers inbound mail to the Worker's `email` handler |
 
-`index.js` exports the Worker handlers and delegates each event to a new
-`TempMailApp`. The app resolves the effective `Config` from the
-environment, selects the database backend, and routes the event: API
-paths go to the `ApiRouter`, other paths render the web client, and
-inbound messages go to the `IncomingMailProcessor`.
+## Why a Durable Object per mailbox
 
-### Configuration: `src/config.js`, `src/errors.js`
+The first version of this service read every inbox from a single remote
+SQL database, and an inbox open cost as many round trips as the page had
+queries, each one crossing regions. Moving the live copy of each mailbox
+into a Durable Object with embedded SQLite made reads local to one
+object: one hop, no cross-region fan-out. The SQL database remains as
+the registry (which mailboxes exist, which engine serves them) and as
+the archive: the Durable Object queues every change in an outbox table
+and flushes it to the archive on an alarm, so the archive can rebuild a
+mailbox that loses its object.
 
-`Config` is an immutable snapshot of the environment for one request:
-domain, forwarding, and the size limits, each parsed and clamped to a
-safe range. `HttpError` carries an HTTP status plus a stable
-machine-readable code from any layer up to the router, which turns it
-into the API error response.
+A mailbox row carries an `engine` flag (`do` or `turso`), which is how
+the fleet migrated object by object without downtime, and how a mailbox
+can fall back to the SQL path if the object binding is unavailable.
 
-### HTTP: `src/http/`
+## Request flows
 
-`ApiRouter` owns the route table and the CORS preflight response. It
-dispatches to the services and translates errors. `responses.js` holds
-the shared response constructors, including the no-store headers applied
-to every API response.
+**Reading an inbox.** The API resolves the mailbox's engine. For `do`
+mailboxes it calls the object, which answers from its own SQLite. List
+responses are also cached at the edge for 5 seconds under a per-mailbox
+epoch; any change bumps the epoch, so a stale list is never served
+after a write.
 
-### Domain services: `src/domain/`
+**Receiving mail.** Email Routing invokes the Worker's `email` handler.
+The MIME pipeline extracts text, HTML and inline images; the message is
+written to the mailbox's object (or the SQL tables on the `turso`
+engine), the archive copy is queued, the list epoch is bumped, and the
+object pushes a notification to every connected browser over its
+WebSocket, so open inboxes update without polling.
 
-`MailboxService` covers the mailbox lifecycle: creation (named or
-random), access verification, statistics, and retention pruning.
-`MessageService` covers message operations: listing with search, filter
-and sort, reading, read-state changes, and deletion, single and bulk.
-Services receive the environment and configuration at construction and
-hold no global state.
+**Creating and deleting.** Both pass the access gate: either the shared
+access key itself, or a session token (an expiry plus an HMAC SHA-256
+signature made with the operator key, valid 24 hours). The verify
+endpoint exchanges the key for a token, rate-limits failures per hashed
+IP, and logs both outcomes. Deletes are permanent and are written to
+the audit log with the mailbox, the action and a hashed IP.
 
-### Mail: `src/mail/`
+**Images.** Email HTML is sanitized, then remote image URLs are
+rewritten to the built-in proxy. The proxy fetches the image so the
+sender's server sees Cloudflare, not the reader; it refuses private
+and reserved hosts, caps the response size, and caches at the edge.
+One-pixel trackers are hidden by default.
 
-`MimeParser` is a set of pure functions grouped as static methods:
-header parsing, encoded-word and charset decoding, base64 and
-quoted-printable transfer decoding, multipart boundary handling, and
-plain-text extraction. `EmailHtmlSanitizer` prepares message HTML for
-display: it strips active content, manages remote images (blocked by
-default, per-message opt-in), hides tracker pixels, and resolves inline
-cid images. `IncomingMailProcessor` runs the inbound pipeline: read the
-raw message, parse it, resolve the recipient mailbox (creating it when
-auto-create is enabled), store the message, prune the inbox to its cap,
-and forward a copy when forwarding is configured.
+## Failure behaviour
 
-### Storage: `src/db/`
-
-`Database` selects the backend and owns the schema. When
-`TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` are set, the Turso adapter
-replaces the D1 binding before anything else runs; the rest of the
-system cannot tell the difference, because `TursoDatabase` implements
-the same prepare, bind, run, first and all surface over the libSQL HTTP
-protocol. The schema is created and migrated idempotently on first use
-and cached for the lifetime of the isolate. `schema.sql` at the
-repository root is the human-readable reference for the same schema.
-
-### Web client: `src/ui/page.js`
-
-The client is a single self-contained HTML document rendered by the
-Worker: inline styles and scripts, no build step and no external assets
-beyond fonts. It talks to the JSON API, polls and refreshes the inbox,
-and offers the reading view with remote-image controls. Interface text
-ships in English and Indonesian.
-
-## Data flow for an inbound message
-
-1. Email Routing delivers the message to the `email` handler.
-2. `IncomingMailProcessor` reads the raw message up to the configured cap.
-3. `MimeParser` decodes headers, subject, text and HTML parts.
-4. `EmailHtmlSanitizer` prepares the HTML and counts remote images and attachments.
-5. The recipient mailbox is resolved from the message headers and created if needed.
-6. The message is stored, the inbox is pruned to its cap, and a copy is forwarded when configured.
-
-## Design choices worth knowing
-
-- **One database interface, two backends.** D1 needs no extra account;
-  Turso removes the D1 quota ceiling. Switching is configuration, not code.
-- **Parsing is honest about limits.** Oversized messages are truncated at
-  documented caps, attachments are counted rather than decoded, and
-  unsupported constructs degrade to plain text instead of failing.
-- **The client is served by the Worker itself.** There is no separate
-  frontend deployment to keep in sync.
+- No Durable Object binding: everything runs on the SQL engine.
+- No rate limiting binding: an in-isolate soft limiter with the same
+  budget takes over.
+- Archive flush failures stay in the object outbox and retry on the
+  next alarm; live mail is never blocked by the archive.
+- A mailbox that stays empty past its TTL (24 hours by default) is
+  wiped and the name returns to the pool.

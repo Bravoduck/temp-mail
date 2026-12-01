@@ -1,12 +1,5 @@
-/**
- * The single-page web client, rendered by the Worker itself.
- *
- * The page is a self-contained HTML document with inline styles and
- * scripts. It talks to the JSON API in http/router.js and supports two
- * languages, saved filters, and a reading view with remote-image controls.
- */
-
-import { escapeHtml } from "../utils/text.js";
+import { escapeHtml } from "../utils/common.js";
+import { isValidUsername, parseMailboxInput } from "../utils/validation.js";
 
 export function renderPage(cfg) {
   const domain = escapeHtml(cfg.domain);
@@ -991,7 +984,7 @@ export function renderPage(cfg) {
       position: fixed;
       right: 20px;
       bottom: 20px;
-      z-index: 200;
+      z-index: 400;
       max-width: min(400px, calc(100% - 32px));
       display: flex;
       gap: 10px;
@@ -1141,6 +1134,93 @@ export function renderPage(cfg) {
     }
 
     .toolbar-actions.hide { display: none; }
+    .trash-count {
+      background: var(--red);
+      color: #fff;
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 0 6px;
+      margin-left: 6px;
+    }
+    .trash-count[hidden] { display: none !important; }
+    .claim-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+      background: #FFF6D9;
+      border: var(--border-sm);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .claim-bar[hidden] { display: none !important; }
+    .key-input {
+      width: calc(100% - 40px);
+      margin: 14px 20px 0;
+      padding: 12px 14px;
+      border: var(--border-sm);
+      border-radius: var(--radius-md);
+      background: var(--white);
+      font-family: "Space Mono", monospace;
+      font-size: 13px;
+      color: var(--ink);
+      box-sizing: border-box;
+    }
+    .key-error {
+      margin: 10px 20px 0;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--red);
+      display: none;
+    }
+    .key-error.show { display: block; }
+    body.modal-open { overflow: hidden !important; }
+    .key-notice {
+      border: 2px dashed var(--ink);
+      background: var(--blue);
+      border-radius: 12px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1.5;
+      margin: 14px 20px 0;
+    }
+    .copy-key-btn { margin-top: 8px; }
+    .trash-view { margin-bottom: 14px; }
+    .trash-view[hidden] { display: none !important; }
+    .mail-list[hidden] { display: none !important; }
+    .trash-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .trash-head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .trash-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--white);
+      border: var(--border-sm);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow-sm);
+      padding: 10px 12px;
+      margin-bottom: 8px;
+    }
+    .trash-main { display: grid; gap: 2px; min-width: 0; }
+    .trash-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .trash-main span { font-size: 12px; opacity: 0.75; }
+    .trash-empty { font-size: 13px; font-weight: 700; opacity: 0.75; padding: 8px 2px; }
     .select-bar {
       display: none;
       margin-bottom: 14px;
@@ -1441,7 +1521,6 @@ export function renderPage(cfg) {
       <div class="left-col">
 
         <section class="card blue" id="addressCard">
-          <div class="sticker" data-i18n="stickerFree"></div>
           <div class="card-header-row">
             <div class="card-title-group">
               <div class="card-emoji" aria-hidden="true">
@@ -1648,6 +1727,26 @@ export function renderPage(cfg) {
     </div>
   </div>
 
+  <div class="confirm-overlay" id="keyOverlay" aria-hidden="true">
+    <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="keyTitle">
+      <div class="confirm-top">
+        <div class="confirm-icon" id="keyIcon"></div>
+        <div>
+          <p class="confirm-kicker" data-i18n="unlockKicker"></p>
+          <h3 class="confirm-title" id="keyTitle" data-i18n="unlockTitle"></h3>
+          <p class="confirm-desc" data-i18n="unlockDesc"></p>
+        </div>
+      </div>
+      <div class="key-notice" id="keyNotice" hidden></div>
+      <input class="key-input" id="keyInput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="unlockPlaceholder">
+      <p class="key-error" id="keyError"></p>
+      <div class="confirm-actions">
+        <button class="btn" id="keyCancelBtn" type="button"><span data-i18n="confirmCancel"></span></button>
+        <button class="btn" id="keySubmitBtn" type="button"><span data-i18n="lockButton"></span></button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const DOMAIN = ${jsDomain};
     const MAX_EMAILS = Number(${jsMaxEmails});
@@ -1668,7 +1767,7 @@ export function renderPage(cfg) {
     const I18N = {
       id: {
         brandSub: "Temp Mail Profesional",
-        marquee: ("TEMP MAIL BY BRAVO — TANPA DAFTAR, TANPA PASSWORD! • INBOX PUBLIK @" + DOMAIN + " • EMAIL MASUK OTOMATIS TIAP 5 DETIK • ").repeat(6),
+        marquee: "TEMP MAIL — TANPA DAFTAR, TANPA PASSWORD! • INBOX PUBLIK @" + DOMAIN + " • EMAIL MASUK OTOMATIS TIAP 5 DETIK • ".repeat(6),
         stickerFree: "GRATIS!",
         stickerImportant: "PENTING!",
         addrTitle: "Alamat Email",
@@ -1726,10 +1825,43 @@ export function renderPage(cfg) {
         markSelUnreadSuccess: "Email terpilih ditandai belum dibaca",
         deleteSelSuccess: "Email terpilih berhasil dihapus",
         confirmDeleteSelTitle: "Hapus email terpilih?",
-        confirmDeleteSelDesc: "{n} email akan dihapus permanen dan tidak bisa dikembalikan.",
+        confirmDeleteSelDesc: "{n} email akan dipindah ke tong sampah dan terhapus permanen setelah 24 jam.",
         confirmDeleteSelButton: "Ya, hapus",
         deleteSelNote: "Tindakan ini hanya menghapus email yang kamu pilih.",
         deleteAllButton: "Hapus semua",
+        trashButton: "Tong sampah",
+        trashTitle: "Tong sampah",
+        trashEmpty: "Tong sampah kosong.",
+        trashRestore: "Pulihkan",
+        trashEmptyAll: "Kosongkan",
+        trashBack: "Kembali",
+        trashDeletedAt: "Dihapus",
+        trashEmptied: "Tong sampah dikosongkan",
+        emailRestored: "Email dipulihkan ke inbox",
+        confirmEmptyTrashDesc: "Semua email di tong sampah akan dihapus permanen sekarang.",
+        confirmEmptyTrashNote: "Email yang dikosongkan tidak bisa dipulihkan lagi.",
+        claimText: "Inbox ini belum diamankan. Buat kunci pemilik agar hanya browser ini yang bisa menghapus email.",
+        claimButton: "Amankan inbox",
+        claimDone: "Kunci pemilik tersimpan di browser ini.",
+        owner_key_required: "Tindakan ini memerlukan kunci akses.",
+        access_key_required: "Membuat inbox baru dan menghapus email memerlukan kunci akses.",
+        notCreatedNotice: "Inbox {addr} belum dibuat. Masukkan kunci akses untuk membuatnya sekarang.",
+        mailboxNotCreated: "Inbox ini belum dibuat. Membuat inbox memerlukan kunci akses.",
+        too_many_attempts: "Terlalu banyak kunci yang salah. Coba lagi beberapa menit lagi.",
+        lockText: "Inbox ini terkunci kunci pemilik dan browser ini tidak menyimpan kuncinya.",
+        lockButton: "Buka akses",
+        unlockKicker: "Kunci akses",
+        unlockTitle: "Masukkan kunci akses",
+        unlockDesc: "Membuat inbox baru dan menghapus email memerlukan kunci akses. Sekali dimasukkan, kunci berlaku 24 jam di browser ini.",
+        unlockPlaceholder: "Ketik kunci akses di sini",
+        unlockDone: "Kunci diterima. Buat inbox dan hapus aktif selama 24 jam di browser ini.",
+        invalid_key: "Kunci akses salah. Periksa lagi ketikannya.",
+        ownerKeyTitle: "Kunci pemilik inbox ini",
+        ownerKeyDesc: "Simpan kunci ini baik-baik. Kunci hanya tampil satu kali. Pakai kunci ini untuk membuka hapus di browser lain lewat tombol Buka kunci.",
+        ownerKeySaved: "Sudah kusimpan",
+        keyCopied: "Kunci tersalin.",
+        copyKey: "Salin kunci",
+        already_claimed: "Inbox ini sudah punya kunci pemilik.",
         messageViewerTitle: "Isi Pesan",
         messageViewerMeta: "Pilih salah satu pesan di Kotak Masuk untuk membaca isinya di sini.",
         invalidUsername: "Username tidak valid atau dicadangkan sistem.",
@@ -1776,9 +1908,9 @@ export function renderPage(cfg) {
         attachmentsIgnored: "Lampiran terdeteksi namun tidak disimpan.",
         confirmActionLabel: "Konfirmasi",
         confirmDeleteTitle: "Hapus email ini?",
-        confirmDeleteDesc: "Email ini akan dihapus permanen dari inbox publik.",
+        confirmDeleteDesc: "Email ini akan dihapus permanen dan tidak bisa dipulihkan.",
         confirmDeleteAllTitle: "Hapus semua email?",
-        confirmDeleteAllDesc: "Seluruh pesan di dalam inbox ini akan dihapus permanen.",
+        confirmDeleteAllDesc: "Seluruh pesan di dalam inbox ini akan dihapus permanen dan tidak bisa dipulihkan.",
         confirmCancel: "Batal",
         confirmDeleteButton: "Ya, Hapus",
         confirmDeleteAllButton: "Hapus Semua",
@@ -1786,16 +1918,21 @@ export function renderPage(cfg) {
         mailboxLabel: "Kotak Masuk",
         totalEmailsLabel: "Total Pesan",
         emptyInboxAction: "Kotak masuk sudah kosong.",
-        deleteAllNote: "Inbox ini bersifat publik — penghapusan berlaku untuk semua pengguna yang mengakses alamat ini.",
+        listLoadingTitle: "Sedang memuat pesan…",
+        listLoadingDesc: "Menghubungi server. Koneksi yang lambat bisa memakan waktu hingga satu menit. Pesanmu tetap aman di server.",
+        listErrorTitle: "Gagal memuat pesan",
+        listErrorDesc: "Koneksi ke server gagal atau terlalu lambat. Pesanmu tidak hilang. Coba muat ulang.",
+        retryButton: "Coba lagi",
+        deleteAllNote: "Penghapusan bersifat permanen dan berlaku untuk semua pengguna yang mengakses alamat ini.",
         infoTitle: "Perlu Diketahui",
-        infoPublic: "Inbox ini bersifat PUBLIK. Siapa pun yang mengetahui nama pengguna dapat membuka, membaca, dan menghapus pesan. Jangan gunakan untuk data rahasia atau perbankan.",
+        infoPublic: "Inbox ini bersifat PUBLIK. Siapa pun yang mengetahui nama pengguna dapat membuka dan membaca pesan. Membuat inbox dan menghapus pesan memerlukan kunci akses. Jangan gunakan untuk data rahasia atau perbankan.",
         infoNoExpiry: "Alamat email tidak memiliki masa kedaluwarsa waktu dan selalu aktif menyimpan hingga " + MAX_EMAILS + " email terbaru secara otomatis."
       }
     };
 
     I18N.en = Object.assign({}, I18N.id, {
       brandSub: "Professional Temp Mail",
-      marquee: ("TEMP MAIL BY BRAVO — NO SIGNUP, NO PASSWORD! • PUBLIC INBOX @" + DOMAIN + " • AUTO-REFRESH EVERY 5 SECONDS • ").repeat(6),
+      marquee: "TEMP MAIL — NO SIGNUP, NO PASSWORD! • PUBLIC INBOX @" + DOMAIN + " • AUTO-REFRESH EVERY 5 SECONDS • ".repeat(6),
       stickerFree: "FREE!",
       stickerImportant: "IMPORTANT!",
       addrTitle: "Email Address",
@@ -1853,10 +1990,43 @@ export function renderPage(cfg) {
       markSelUnreadSuccess: "Selected emails marked as unread",
       deleteSelSuccess: "Selected emails deleted",
       confirmDeleteSelTitle: "Delete selected emails?",
-      confirmDeleteSelDesc: "{n} emails will be permanently deleted and cannot be recovered.",
+      confirmDeleteSelDesc: "{n} emails will move to the trash and be permanently deleted after 24 hours.",
       confirmDeleteSelButton: "Yes, delete",
       deleteSelNote: "This only deletes the emails you selected.",
       deleteAllButton: "Delete all",
+      trashButton: "Trash",
+      trashTitle: "Trash",
+      trashEmpty: "Trash is empty.",
+      trashRestore: "Restore",
+      trashEmptyAll: "Empty trash",
+      trashBack: "Back",
+      trashDeletedAt: "Deleted",
+      trashEmptied: "Trash emptied",
+      emailRestored: "Email restored to inbox",
+      confirmEmptyTrashDesc: "Every email in the trash will be permanently deleted now.",
+      confirmEmptyTrashNote: "Emptied emails cannot be restored.",
+      claimText: "This inbox is not secured yet. Create an owner key so only this browser can delete emails.",
+      claimButton: "Secure inbox",
+      claimDone: "Owner key saved in this browser.",
+      owner_key_required: "This action needs the access key.",
+      access_key_required: "Creating an inbox and deleting emails need the access key.",
+      notCreatedNotice: "Inbox {addr} has not been created yet. Enter the access key to create it now.",
+      mailboxNotCreated: "This inbox has not been created yet. Creating an inbox needs the access key.",
+      too_many_attempts: "Too many wrong keys. Try again in a few minutes.",
+      lockText: "This inbox is locked by an owner key and this browser does not hold the key.",
+      lockButton: "Unlock access",
+      unlockKicker: "Access key",
+      unlockTitle: "Enter the access key",
+      unlockDesc: "Creating an inbox and deleting emails need the access key. Once entered, the key stays valid for 24 hours in this browser.",
+      unlockPlaceholder: "Type the access key here",
+      unlockDone: "Key accepted. Creating and deleting stay active for 24 hours in this browser.",
+      invalid_key: "Wrong access key. Check the typing and try again.",
+      ownerKeyTitle: "This inbox's owner key",
+      ownerKeyDesc: "Save this key somewhere safe. It is shown only once. Use it to enable deletes in another browser through the Unlock button.",
+      ownerKeySaved: "I saved it",
+      keyCopied: "Key copied.",
+      copyKey: "Copy key",
+      already_claimed: "This inbox already has an owner key.",
       messageViewerTitle: "Message Viewer",
       messageViewerMeta: "Select a message from the Inbox to read its contents here.",
       invalidUsername: "Username is invalid or reserved.",
@@ -1903,9 +2073,9 @@ export function renderPage(cfg) {
       attachmentsIgnored: "Attachments detected but not stored.",
       confirmActionLabel: "Confirm",
       confirmDeleteTitle: "Delete this email?",
-      confirmDeleteDesc: "This email will be permanently removed from this public inbox.",
+      confirmDeleteDesc: "This email will be permanently deleted and cannot be recovered.",
       confirmDeleteAllTitle: "Delete all emails?",
-      confirmDeleteAllDesc: "Every message in this inbox will be permanently deleted.",
+      confirmDeleteAllDesc: "Every message in this inbox will be permanently deleted and cannot be recovered.",
       confirmCancel: "Cancel",
       confirmDeleteButton: "Yes, Delete",
       confirmDeleteAllButton: "Delete All",
@@ -1913,9 +2083,14 @@ export function renderPage(cfg) {
       mailboxLabel: "Mailbox",
       totalEmailsLabel: "Total Messages",
       emptyInboxAction: "Inbox is already empty.",
-      deleteAllNote: "This inbox is public — deleting affects everyone viewing this address.",
+      listLoadingTitle: "Loading messages…",
+      listLoadingDesc: "Contacting the server. A slow connection can take up to a minute. Your messages are safe on the server.",
+      listErrorTitle: "Could not load messages",
+      listErrorDesc: "The server connection failed or was too slow. Your messages are not gone. Try reloading.",
+      retryButton: "Retry",
+      deleteAllNote: "Deleting is permanent and affects everyone viewing this address.",
       infoTitle: "Good to Know",
-      infoPublic: "This inbox is PUBLIC. Anyone who knows the username can open, read, and delete its messages. Never use it for sensitive or banking accounts.",
+      infoPublic: "This inbox is PUBLIC. Anyone who knows the username can open and read its messages. Creating an inbox and deleting messages need the access key. Never use it for sensitive or banking accounts.",
       infoNoExpiry: "Addresses never expire by time and automatically keep the latest " + MAX_EMAILS + " messages."
     });
 
@@ -2053,6 +2228,8 @@ export function renderPage(cfg) {
       creating: false,
       creatingBtn: null,
       refreshing: false,
+      listLoaded: false,
+      listError: false,
       searchTimer: null,
       lastStats: null,
       selectMode: false,
@@ -2067,18 +2244,50 @@ export function renderPage(cfg) {
 
     async function api(url, opt) {
       var res;
+      var ctrl = null;
+      var timer = null;
       try {
+        if (typeof AbortController !== "undefined") {
+          ctrl = new AbortController();
+          var merged = {};
+          var srcOpt = opt || {};
+          Object.keys(srcOpt).forEach(function (k) { merged[k] = srcOpt[k]; });
+          merged.signal = ctrl.signal;
+          opt = merged;
+          timer = setTimeout(function () { ctrl.abort(); }, 75000);
+        }
+        try {
+          var access = accessSession();
+          if (access && opt && typeof opt === "object") {
+            var hdrsIn = opt.headers || {};
+            if (typeof hdrsIn === "object" && !(hdrsIn instanceof Headers) && !Array.isArray(hdrsIn)) {
+              var mergedHeaders = {};
+              Object.keys(hdrsIn).forEach(function (k) { mergedHeaders[k] = hdrsIn[k]; });
+              mergedHeaders["X-Access-Token"] = access.token;
+              var optCopy = {};
+              Object.keys(opt).forEach(function (k) { optCopy[k] = opt[k]; });
+              optCopy.headers = mergedHeaders;
+              opt = optCopy;
+            }
+          }
+        } catch (_) {}
         res = await fetch(url, opt || {});
       } catch (netErr) {
+        if (timer) clearTimeout(timer);
         setNetDown(true);
         throw netErr;
       }
+      if (timer) clearTimeout(timer);
       setNetDown(false);
       var data = await res.json().catch(function () { return {}; });
       if (!res.ok || data.ok === false) {
         var err = new Error(data.error || t("fetchError"));
         err.code = data.code;
         err.status = res.status;
+        if (data.code === "access_key_required") {
+          try { localStorage.removeItem("tm-access"); } catch (_) {}
+          setTimeout(function () { openKeyDialog(); }, 350);
+        }
         throw err;
       }
       return data;
@@ -2184,14 +2393,27 @@ export function renderPage(cfg) {
             v.textContent = line.value;
             p.appendChild(v);
           }
+          if (line.copy && line.value) {
+            var cb = document.createElement("button");
+            cb.type = "button";
+            cb.className = "btn btn-small copy-key-btn";
+            cb.textContent = t("copyKey");
+            cb.addEventListener("click", function () {
+              try { navigator.clipboard.writeText(line.value); } catch (_) {}
+              showToast(t("keyCopied"));
+            });
+            p.appendChild(cb);
+          }
         });
         p.style.display = p.children.length ? "block" : "none";
         el("confirmOverlay").classList.add("show");
+        document.body.classList.add("modal-open");
       });
     }
 
     function closeConfirmDialog(result) {
       el("confirmOverlay").classList.remove("show");
+      if (!el("keyOverlay").classList.contains("show")) document.body.classList.remove("modal-open");
       if (confirmResolver) {
         var r = confirmResolver;
         confirmResolver = null;
@@ -2238,15 +2460,29 @@ export function renderPage(cfg) {
         state.selectedEmail = null;
         state.emails = [];
         state.lastStats = null;
+        state.listLoaded = false;
+        state.listError = false;
         setMobileTab("inbox");
         renderAll();
         await loadEmails({ silent: true, minSpin: 650 });
         startAutoRefresh();
+        state.wsFails = 0;
+        connectWs();
         setStatus("online");
       } catch (err) {
         if (err && (err.code === "invalid_domain" || err.code === "invalid_username")) setFormError(err.code);
+        else if (err && err.code === "access_key_required" && !options.keyRetried) {
+          setStatus("idle");
+          setFormError("mailboxNotCreated");
+          openKeyDialog(function () {
+            var retry = {};
+            Object.keys(options).forEach(function (k) { retry[k] = options[k]; });
+            retry.keyRetried = true;
+            openMailbox(retry);
+          }, t("notCreatedNotice").split("{addr}").join(username + "@" + DOMAIN));
+        }
         else showToast(errorMessage(err), "error");
-        setStatus("error");
+        if (!err || err.code !== "access_key_required") setStatus("error");
       } finally {
         state.creating = false;
         state.creatingBtn = null;
@@ -2295,7 +2531,7 @@ export function renderPage(cfg) {
         var title = t("notifyTitle") + (list.length > 1 ? " (" + list.length + ")" : "");
         var n = new Notification(title, {
           body: (m.from || "") + "\\n" + (m.subject || t("noSubject")),
-          tag: "bravoduck-mail"
+          tag: "temp-mail"
         });
         n.onclick = function () { try { window.focus(); } catch (_) {} };
       } catch (_) {}
@@ -2362,6 +2598,8 @@ export function renderPage(cfg) {
         var fresh = Array.isArray(data.emails) ? data.emails : [];
         var newOnes = fresh.filter(function (e) { return !oldIds[String(e.id)]; });
         state.emails = fresh;
+        state.listLoaded = true;
+        state.listError = false;
         if (newOnes.length > 0 && oldCount > 0) {
           if (silent) showToast(t("newMail"));
           notifyNewMail(newOnes);
@@ -2375,6 +2613,7 @@ export function renderPage(cfg) {
         if (!state.selectedEmail) renderViewer();
         setStatus("online");
       } catch (err) {
+        if (!state.listLoaded && !silent) state.listError = true;
         if (err && (err.code === "invalid_domain" || err.code === "invalid_username")) setFormError(err.code);
         else if (!silent) showToast(errorMessage(err), "error");
         setStatus("error");
@@ -2448,7 +2687,10 @@ export function renderPage(cfg) {
     }
 
     async function deleteAllEmails() {
-      if (state.refreshing) return;
+      if (!state.listLoaded && state.username) {
+        showToast(t("listLoadingTitle"), "warning");
+        return;
+      }
       if (!state.username) {
         setFormError("createFirst");
         el("username").focus();
@@ -2557,9 +2799,12 @@ export function renderPage(cfg) {
       }
     }
     async function deleteSelected() {
-      if (state.refreshing) return;
       var ids = Array.from(state.checkedIds);
       if (!ids.length || !state.username) return;
+      if (!state.listLoaded) {
+        showToast(t("listLoadingTitle"), "warning");
+        return;
+      }
       var ok = await openConfirmDialog({
         iconSvg: ICONS.warn,
         title: t("confirmDeleteSelTitle"),
@@ -2618,11 +2863,50 @@ export function renderPage(cfg) {
       }
     }
 
+    function closeWs() {
+      if (state.ws) {
+        try { state.ws.close(); } catch (e) {}
+        state.ws = null;
+      }
+    }
+
+    function connectWs() {
+      closeWs();
+      if (!state.username) return;
+      if ((state.wsFails || 0) >= 3) return;
+      var ws;
+      try {
+        var proto = location.protocol === "https:" ? "wss://" : "ws://";
+        ws = new WebSocket(proto + location.host + "/api/ws?username=" + encodeURIComponent(state.username));
+      } catch (e) {
+        return;
+      }
+      state.ws = ws;
+      ws.onopen = function () {
+        state.wsFails = 0;
+      };
+      ws.onmessage = function () {
+        if (state.username && !state.refreshing) loadEmails({ silent: true, minSpin: 0 });
+      };
+      ws.onclose = function () {
+        if (state.ws === ws) state.ws = null;
+        state.wsFails = (state.wsFails || 0) + 1;
+        if (state.wsFails < 3) {
+          setTimeout(function () {
+            if (state.username && !state.ws) connectWs();
+          }, 8000);
+        }
+      };
+      ws.onerror = function () {
+        try { ws.close(); } catch (e) {}
+      };
+    }
+
     function startAutoRefresh() {
       clearInterval(state.timer);
       if (!state.autoRefresh) return;
       state.timer = setInterval(function () {
-        if (state.username && !state.refreshing && !state.creating) {
+        if (state.username && !state.refreshing && !state.creating && !state.ws) {
           loadEmails({ silent: true, minSpin: 550 });
         }
       }, 5000);
@@ -2659,7 +2943,7 @@ export function renderPage(cfg) {
       var src = stats || state.lastStats || {};
       var total = src.total !== undefined ? Number(src.total || 0) : state.emails.length;
       var unread = src.unread !== undefined ? Number(src.unread || 0) : state.emails.filter(function (i) { return !i.isRead; }).length;
-      el("quotaText").textContent = total + "/" + MAX_EMAILS;
+      el("quotaText").textContent = (!stats && !state.lastStats && !state.listLoaded) ? "…/" + MAX_EMAILS : total + "/" + MAX_EMAILS;
       el("quotaBar").style.width = Math.min(100, Math.round((total / MAX_EMAILS) * 100)) + "%";
       el("tabInboxCount").textContent = String(unread || total || 0);
       var st = el("stickerUnread");
@@ -2801,6 +3085,14 @@ export function renderPage(cfg) {
         }));
         return;
       }
+      if (!state.listLoaded) {
+        lastListSig = "empty:loading";
+        list.dataset.built = "";
+        list.innerHTML = "";
+        if (state.listError) list.appendChild(emptyState(ICONS.warn, t("listErrorTitle"), t("listErrorDesc"), t("retryButton"), function () { loadEmails(); }));
+        else list.appendChild(emptyState(ICONS.inbox, t("listLoadingTitle"), t("listLoadingDesc")));
+        return;
+      }
       if (state.emails.length === 0) {
         lastListSig = "empty:" + (q ? "nosearch" : "nomsg");
         list.dataset.built = "";
@@ -2849,7 +3141,8 @@ export function renderPage(cfg) {
       p.appendChild(b);
     }
 
-    function detectOtps(text) {
+    function detectOtps(text, subjLen) {
+      if (typeof subjLen !== "number" || subjLen < 0) subjLen = 0;
       var clean = String(text || "")
         .replace(/https?:[/][/][^ ]+/gi, " ")
         .replace(/www[.][^ ]+/gi, " ")
@@ -2863,10 +3156,13 @@ export function renderPage(cfg) {
         if (isWordChar(clean.charAt(km.index + km[0].length))) continue;
         keyPos.push(km.index);
       }
+      var keyPosSubj = [], keyPosBody = [];
+      for (var ki = 0; ki < keyPos.length; ki++) (keyPos[ki] < subjLen ? keyPosSubj : keyPosBody).push(keyPos[ki]);
       function nearestKey(pos) {
+        var arr = pos < subjLen ? keyPosSubj : keyPosBody;
         var best = -1;
-        for (var i = 0; i < keyPos.length; i++) {
-          var d = Math.abs(keyPos[i] - pos);
+        for (var i = 0; i < arr.length; i++) {
+          var d = Math.abs(arr[i] - pos);
           if (best < 0 || d < best) best = d;
         }
         return best;
@@ -2874,11 +3170,18 @@ export function renderPage(cfg) {
       var found = [];
       function consider(code, pos, base) {
         var dist = nearestKey(pos);
+        var dKey = dist < 0 ? 9999 : dist;
         var score = base;
         if (dist >= 0 && dist <= 40) score += 60;
         else if (dist >= 0 && dist <= 120) score += 35;
-        for (var i = 0; i < found.length; i++) if (found[i].code === code) return;
-        found.push({ code: code, score: score });
+        for (var i = 0; i < found.length; i++) {
+          if (found[i].code !== code) continue;
+          if (score > found[i].score) found[i].score = score;
+          if (pos < found[i].pos) found[i].pos = pos;
+          if (dKey < found[i].dist) found[i].dist = dKey;
+          return;
+        }
+        found.push({ code: code, score: score, pos: pos, dist: dKey });
       }
       var m, j;
       var claimed = [];
@@ -2889,6 +3192,16 @@ export function renderPage(cfg) {
         if (!/[A-Za-z]/.test(plain) || !/[0-9]/.test(plain)) continue;
         var kd = nearestKey(m.index);
         if (kd < 0 || kd > 100) continue;
+        var lowPlain = plain.toLowerCase();
+        var prefs = ["passcode", "kode", "code", "otp", "pin"];
+        for (var pi = 0; pi < prefs.length; pi++) {
+          if (lowPlain.indexOf(prefs[pi]) !== 0) continue;
+          var rest = plain.slice(prefs[pi].length);
+          var allDig = rest.length >= 4 && rest.length <= 8;
+          for (var qi = 0; qi < rest.length; qi++) if ("0123456789".indexOf(rest.charAt(qi)) < 0) allDig = false;
+          if (allDig) plain = rest;
+          break;
+        }
         claimed.push([m.index, m.index + m[0].length]);
         consider(plain, m.index, 50);
       }
@@ -2917,15 +3230,32 @@ export function renderPage(cfg) {
         if (post.charAt(0) === "/") continue;
         var preTxt = clean.slice(Math.max(0, pos - 5), pos).replace(/ +$/, "").toLowerCase();
         if (preTxt.endsWith("rp") || preTxt.endsWith("usd") || preTxt.endsWith("$")) continue;
+        var preLong = clean.slice(Math.max(0, pos - 12), pos).toLowerCase();
+        if (preLong.indexOf("©") >= 0 || preLong.indexOf("copyright") >= 0) continue;
         var dist = nearestKey(pos);
         if (tok.length === 4) {
           var yearShape = /^19[0-9]{2}$|^20[0-9]{2}$/.test(tok);
           if (dist < 0 || dist > (yearShape ? 45 : 120)) continue;
         }
+        if (tok.length === 5 && pos >= 5) {
+          var upr = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+          if (clean.charAt(pos - 1) === " " && upr.indexOf(clean.charAt(pos - 2)) >= 0 && upr.indexOf(clean.charAt(pos - 3)) >= 0 && clean.charAt(pos - 4) === " " && clean.charAt(pos - 5) === ",") continue;
+        }
         consider(tok, pos, tok.length === 6 ? 30 : 20);
       }
-      found.sort(function (a, b) { return b.score - a.score; });
-      return found.slice(0, 3).map(function (f) { return f.code; });
+      var subjPool = [];
+      for (var si = 0; si < found.length; si++) if (found[si].pos < subjLen && found[si].dist <= 40) subjPool.push(found[si]);
+      var pool = subjPool;
+      if (!pool.length) {
+        var hasStrong = false;
+        for (var hi = 0; hi < found.length; hi++) if (found[hi].dist <= 40) hasStrong = true;
+        if (hasStrong) {
+          pool = [];
+          for (var fi = 0; fi < found.length; fi++) if (found[fi].dist <= 120) pool.push(found[fi]);
+        } else pool = found;
+      }
+      pool.sort(function (a, b) { return b.score - a.score; });
+      return pool.slice(0, 3).map(function (f) { return f.code; });
     }
 
     function renderViewer() {
@@ -2967,7 +3297,7 @@ export function renderPage(cfg) {
           openEmail(selected.id, true);
         });
       }
-      detectOtps((selected.subject || "") + "\\n" + (selected.body || "")).forEach(function (otpCode) {
+      detectOtps((selected.subject || "") + "\\n" + (selected.body || ""), (selected.subject || "").length).forEach(function (otpCode) {
         var ob = document.createElement("button");
         ob.type = "button";
         ob.className = "btn btn-small btn-otp";
@@ -3027,6 +3357,71 @@ export function renderPage(cfg) {
       v.appendChild(box);
     }
 
+    var keySuccessCallback = null;
+
+    function accessSession() {
+      try {
+        var raw = localStorage.getItem("tm-access");
+        if (!raw) return null;
+        var data = JSON.parse(raw);
+        if (!data || !data.token || !data.exp) return null;
+        if (Number(data.exp) <= Math.floor(Date.now() / 1000)) return null;
+        return data;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function openKeyDialog(onSuccess, notice) {
+      if (typeof onSuccess === "function") keySuccessCallback = onSuccess;
+      var kn = el("keyNotice");
+      if (kn) {
+        if (notice) {
+          kn.textContent = notice;
+          kn.hidden = false;
+        } else if (!el("keyOverlay").classList.contains("show")) {
+          kn.hidden = true;
+        }
+      }
+      if (el("keyOverlay").classList.contains("show")) return;
+      el("keyIcon").innerHTML = ICONS.warn;
+      el("keyInput").value = "";
+      var ke = el("keyError");
+      ke.textContent = "";
+      ke.classList.remove("show");
+      el("keyOverlay").classList.add("show");
+      document.body.classList.add("modal-open");
+      setTimeout(function () { try { el("keyInput").focus(); } catch (_) {} }, 60);
+    }
+
+    function closeKeyDialog() {
+      el("keyOverlay").classList.remove("show");
+      if (!el("confirmOverlay").classList.contains("show")) document.body.classList.remove("modal-open");
+      keySuccessCallback = null;
+    }
+
+    async function submitAccessKey() {
+      var key = el("keyInput").value.trim();
+      if (!key) return;
+      try {
+        var data = await api("/api/access/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: key })
+        });
+        var exp = data.expiresAt ? Math.floor(new Date(data.expiresAt).getTime() / 1000) : Math.floor(Date.now() / 1000) + 24 * 60 * 60;
+        try { localStorage.setItem("tm-access", JSON.stringify({ token: data.token, exp: exp })); } catch (_) {}
+        var cb = keySuccessCallback;
+        closeKeyDialog();
+        showToast(t("unlockDone"));
+        if (cb) cb();
+      } catch (err) {
+        var ke2 = el("keyError");
+        ke2.textContent = errorMessage(err);
+        ke2.classList.add("show");
+      }
+    }
+
     function renderAll() {
       renderAddress();
       renderStats();
@@ -3067,6 +3462,15 @@ export function renderPage(cfg) {
     el("selAllBtn").addEventListener("click", toggleSelectAll);
     el("selCancelBtn").addEventListener("click", function () { toggleSelectMode(false); });
     el("deleteAllBtn").addEventListener("click", deleteAllEmails);
+    el("keyCancelBtn").addEventListener("click", closeKeyDialog);
+    el("keySubmitBtn").addEventListener("click", submitAccessKey);
+    el("keyOverlay").addEventListener("click", function (e) {
+      if (e.target === el("keyOverlay")) closeKeyDialog();
+    });
+    el("keyInput").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") submitAccessKey();
+      if (e.key === "Escape") closeKeyDialog();
+    });
     el("searchInput").addEventListener("input", function () {
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(function () {

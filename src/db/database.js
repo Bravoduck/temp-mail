@@ -1,28 +1,25 @@
-/**
- * Database selection and schema management.
- *
- * When TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are configured, the Turso
- * adapter replaces the D1 binding transparently. The schema is created and
- * migrated on first use, then cached for the lifetime of the isolate.
- */
+import { nowIso } from "../utils/common.js";
 
-import { createTursoDb } from "./turso.js";
-
-let dbReady = false;
-
-function applyTursoDb(env) {
-  if (env && env.TURSO_DATABASE_URL && env.TURSO_AUTH_TOKEN) {
-    return Object.assign({}, env, { DB: createTursoDb(env.TURSO_DATABASE_URL, env.TURSO_AUTH_TOKEN) });
-  }
-  return env;
+export function statsFromRow(row) {
+  return {
+    total: Number(row?.total || 0),
+    unread: Number(row?.unread || 0),
+    html: Number(row?.html_count || 0),
+    attachments: Number(row?.attachment_count || 0)
+  };
 }
 
+export class Database {
+  constructor() {
+    this.dbReady = false;
+  }
 
-async function ensureDatabase(env) {
-  if (dbReady) return;
+async ensureDatabase(env) {
+  if (this.dbReady) return;
   if (!env.DB) throw new Error("D1 binding 'DB' is required.");
 
-  await env.DB.prepare(`
+  const coreSql = [
+    `
     CREATE TABLE IF NOT EXISTS mailboxes (
       username TEXT PRIMARY KEY,
       token_hash TEXT NOT NULL,
@@ -32,9 +29,8 @@ async function ensureDatabase(env) {
       label TEXT DEFAULT '',
       message_count INTEGER DEFAULT 0
     )
-  `).run();
-
-  await env.DB.prepare(`
+  `,
+    `
     CREATE TABLE IF NOT EXISTS emails (
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL,
@@ -44,9 +40,10 @@ async function ensureDatabase(env) {
       html TEXT,
       date TEXT NOT NULL
     )
-  `).run();
+  `
+  ];
 
-  const migrations = [
+  const alterSql = [
     `ALTER TABLE emails ADD COLUMN raw_html TEXT`,
     `ALTER TABLE emails ADD COLUMN to_address TEXT`,
     `ALTER TABLE emails ADD COLUMN reply_to TEXT`,
@@ -57,47 +54,117 @@ async function ensureDatabase(env) {
     `ALTER TABLE emails ADD COLUMN size INTEGER DEFAULT 0`,
     `ALTER TABLE emails ADD COLUMN has_html INTEGER DEFAULT 0`,
     `ALTER TABLE emails ADD COLUMN attachment_count INTEGER DEFAULT 0`,
-    `ALTER TABLE emails ADD COLUMN remote_image_count INTEGER DEFAULT 0`
+    `ALTER TABLE emails ADD COLUMN remote_image_count INTEGER DEFAULT 0`,
+    `ALTER TABLE mailboxes ADD COLUMN engine TEXT DEFAULT 'turso'`,
+    `ALTER TABLE mailboxes ADD COLUMN owner_hash TEXT DEFAULT ''`,
+    `ALTER TABLE emails ADD COLUMN deleted_at TEXT`,
+    `CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, action TEXT, at TEXT, ip_hash TEXT, detail TEXT)`,
+    `DELETE FROM emails WHERE deleted_at IS NOT NULL`
   ];
 
-  for (const sql of migrations) {
-    try {
-      await env.DB.prepare(sql).run();
-    } catch (e) {
-      const message = String(e && e.message ? e.message : e);
-      if (!/duplicate column|already exists/i.test(message)) {
-        console.log("Schema note:", message);
-      }
-    }
-  }
-
-  const indexes = [
+  const indexSql = [
     `CREATE INDEX IF NOT EXISTS idx_mailboxes_last_seen ON mailboxes(last_seen_at)`,
     `CREATE INDEX IF NOT EXISTS idx_emails_username_received ON emails(username, received_at DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_emails_username_read ON emails(username, is_read, received_at DESC)`,
     `CREATE INDEX IF NOT EXISTS idx_emails_username_date ON emails(username, date DESC)`
   ];
 
-  for (const sql of indexes) {
-    try {
-      await env.DB.prepare(sql).run();
-    } catch (e) {
-      console.log("Index note:", e);
+  const allSql = coreSql.concat(alterSql, indexSql);
+  const stmts = allSql.map((sql) => env.DB.prepare(sql));
+
+  if (typeof env.DB.batchLenient === "function") {
+    const results = await env.DB.batchLenient(stmts);
+    let coreFailed = false;
+    results.forEach((r, i) => {
+      if (r.success) return;
+      if (i < coreSql.length) {
+        coreFailed = true;
+        console.log("Schema note:", r.error);
+      } else if (i < coreSql.length + alterSql.length) {
+        if (!/duplicate column|already exists/i.test(r.error || "")) console.log("Schema note:", r.error);
+      } else {
+        console.log("Index note:", r.error);
+      }
+    });
+    if (coreFailed) throw new Error("Schema init failed.");
+  } else {
+    for (let i = 0; i < stmts.length; i++) {
+      try {
+        await stmts[i].run();
+      } catch (e) {
+        if (i < coreSql.length) throw e;
+        const message = String(e && e.message ? e.message : e);
+        if (i < coreSql.length + alterSql.length) {
+          if (!/duplicate column|already exists/i.test(message)) console.log("Schema note:", message);
+        } else {
+          console.log("Index note:", e);
+        }
+      }
     }
   }
 
-  dbReady = true;
+  this.dbReady = true;
 }
 
-/**
- * Facade used by the application entry point.
- */
-export class Database {
-  static applyTo(env) {
-    return applyTursoDb(env);
-  }
+async getMailbox(env, username) {
+  return await env.DB.prepare(`
+    SELECT username, token_hash, created_at, expires_at, last_seen_at, label, message_count, engine, owner_hash
+    FROM mailboxes
+    WHERE username = ?
+  `).bind(username).first();
+}
 
-  static async ensure(env) {
-    return ensureDatabase(env);
-  }
+async findMailboxRow(env, username) {
+  return await this.getMailbox(env, username);
+}
+
+mailboxSelectStmt(env, username) {
+  return env.DB.prepare(`
+    SELECT username, token_hash, created_at, expires_at, last_seen_at, label, message_count, engine, owner_hash
+    FROM mailboxes
+    WHERE username = ?
+  `).bind(username);
+}
+
+mailboxTouchStmt(env, username) {
+  return env.DB.prepare(`
+    UPDATE mailboxes
+    SET last_seen_at = ?,
+        message_count = (SELECT COUNT(*) FROM emails WHERE username = ?)
+    WHERE username = ?
+  `).bind(nowIso(), username, username);
+}
+
+mailboxSeenStmt(env, username) {
+  return env.DB.prepare(`
+    UPDATE mailboxes
+    SET last_seen_at = ?
+    WHERE username = ?
+  `).bind(nowIso(), username);
+}
+
+mailboxRecountStmt(env, username) {
+  return env.DB.prepare(`
+    UPDATE mailboxes
+    SET message_count = (SELECT COUNT(*) FROM emails WHERE username = ?)
+    WHERE username = ?
+  `).bind(username, username);
+}
+
+mailboxStatsStmt(env, username) {
+  return env.DB.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
+      SUM(CASE WHEN has_html = 1 THEN 1 ELSE 0 END) AS html_count,
+      SUM(CASE WHEN attachment_count > 0 THEN 1 ELSE 0 END) AS attachment_count
+    FROM emails
+    WHERE username = ? AND deleted_at IS NULL
+  `).bind(username);
+}
+
+async getMailboxStats(env, username) {
+  const row = await this.mailboxStatsStmt(env, username).first();
+  return statsFromRow(row);
+}
 }

@@ -1,25 +1,35 @@
-# Temp Mail deployment configuration.
-# Copy this file to wrangler.toml and fill in your own values.
-# wrangler.toml itself is git-ignored: it contains your database id.
-
 name = "temp-mail"
 main = "src/index.js"
 compatibility_date = "2025-10-08"
 
-[vars]
-# Domain that mailbox addresses are created on.
-DOMAIN = "example.com"
-# Address that receives forwarded copies. Leave empty to disable forwarding.
-FORWARD_TO = ""
-FORWARD_ENABLED = "true"
-AUTO_CREATE_ON_EMAIL = "true"
-MAX_EMAILS_PER_INBOX = "100"
-
+# The registry and archive database (D1, or a Turso database exposed
+# through the TURSO_DATABASE_URL and TURSO_AUTH_TOKEN secrets).
 [[d1_databases]]
 binding = "DB"
 database_name = "temp-mail-db"
 database_id = "00000000-0000-0000-0000-000000000000"
 
-# Optional Turso backend. When both secrets are set, Turso replaces D1:
-#   npx wrangler secret put TURSO_DATABASE_URL
-#   npx wrangler secret put TURSO_AUTH_TOKEN
+# One Durable Object per mailbox, with its own SQLite storage.
+[[durable_objects.bindings]]
+name = "MAILBOX"
+class_name = "MailboxDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailboxDO"]
+
+# API rate limiting (per IP).
+[[ratelimits]]
+name = "API_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 600, period = 60 }
+
+[vars]
+DEFAULT_ENGINE = "do"
+
+# Secrets (set with `wrangler secret put`):
+#   ACCESS_KEY        the shared access key: creating mailboxes and
+#                     deleting mail requires it (or a session token)
+#   ADMIN_KEY         the operator key: signs session tokens and is
+#                     accepted at every access gate
+#   TURSO_DATABASE_URL, TURSO_AUTH_TOKEN   only for the Turso archive

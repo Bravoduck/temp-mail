@@ -1,61 +1,31 @@
-/**
- * Mailbox lifecycle and access control: creation, token verification,
- * statistics and retention pruning.
- */
-
 import { HttpError } from "../errors.js";
-import { parseMailboxInput, isValidUsername } from "../utils/validation.js";
-import { nowIso } from "../utils/text.js";
 import { json, readJson } from "../http/responses.js";
-
-const RANDOM_NAMES = [
-  "liam", "noah", "oliver", "henry", "james", "elijah", "lucas", "levi", "ezra", "jack",
-  "leo", "mason", "ethan", "logan", "owen", "luca", "asher", "gabriel", "arthur", "oscar",
-  "emma", "amelia", "sophia", "mia", "isabella", "evelyn", "sofia", "ava", "luna", "ella",
-  "avery", "scarlett", "grace", "chloe", "aria", "lily", "aubrey", "zoey", "nora", "hazel",
-];
-
-/**
- * Generate a readable random mailbox name, for example "leo4821".
- * Mirrors the generator the web client uses for its random-address button.
- */
-export function randomUsername() {
-  const name = RANDOM_NAMES[Math.floor(Math.random() * RANDOM_NAMES.length)];
-  const suffix = Math.floor(1000 + Math.random() * 9000);
-  return name + suffix;
-}
+import { nowIso } from "../utils/common.js";
+import { parseMailboxInput, isValidUsername, validateUsername } from "../utils/validation.js";
 
 export class MailboxService {
-  constructor(env, cfg) {
-    this.env = env;
-    this.cfg = cfg;
+  constructor(db, access) {
+    this.db = db;
+    this.access = access;
   }
 
-async get(username) {
-  return await this.env.DB.prepare(`
-    SELECT username, token_hash, created_at, expires_at, last_seen_at, label, message_count
-    FROM mailboxes
-    WHERE username = ?
-  `).bind(username).first();
-}
-
-async require(request, username) {
-  const cleanUsername = parseMailboxInput(username, this.cfg);
+async requireMailbox(env, request, username, cfg) {
+  const cleanUsername = parseMailboxInput(username, cfg);
   if (!cleanUsername || !isValidUsername(cleanUsername)) {
     throw new HttpError(400, "invalid_username", "Username is invalid or reserved.");
   }
 
-  let mailbox = await this.get(cleanUsername);
+  let mailbox = await this.db.getMailbox(env, cleanUsername);
   if (!mailbox) {
     const createdAt = nowIso();
-    await this.env.DB.prepare(`
+    await env.DB.prepare(`
       INSERT INTO mailboxes (username, token_hash, created_at, expires_at, last_seen_at, label, message_count)
       VALUES (?, ?, ?, '', ?, '', (SELECT COUNT(*) FROM emails WHERE username = ?))
     `).bind(cleanUsername, "", createdAt, createdAt, cleanUsername).run();
-    mailbox = await this.get(cleanUsername);
+    mailbox = await this.db.getMailbox(env, cleanUsername);
   }
 
-  await this.env.DB.prepare(`
+  await env.DB.prepare(`
     UPDATE mailboxes
     SET last_seen_at = ?,
         message_count = (SELECT COUNT(*) FROM emails WHERE username = ?)
@@ -65,57 +35,22 @@ async require(request, username) {
   return { username: cleanUsername, mailbox };
 }
 
-async stats(username) {
-  const row = await this.env.DB.prepare(`
-    SELECT
-      COUNT(*) AS total,
-      SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unread,
-      SUM(CASE WHEN has_html = 1 THEN 1 ELSE 0 END) AS html_count,
-      SUM(CASE WHEN attachment_count > 0 THEN 1 ELSE 0 END) AS attachment_count
-    FROM emails
-    WHERE username = ?
-  `).bind(username).first();
-
-  return {
-    total: Number(row?.total || 0),
-    unread: Number(row?.unread || 0),
-    html: Number(row?.html_count || 0),
-    attachments: Number(row?.attachment_count || 0)
-  };
-}
-
-async prune(username) {
-  await this.env.DB.prepare(`
-    DELETE FROM emails
-    WHERE username = ?
-      AND id NOT IN (
-        SELECT id
-        FROM emails
-        WHERE username = ?
-        ORDER BY COALESCE(received_at, date) DESC
-        LIMIT ?
-      )
-  `).bind(username, username, this.cfg.maxEmailsPerInbox).run();
-
-  await this.env.DB.prepare(`
-    UPDATE mailboxes
-    SET message_count = (SELECT COUNT(*) FROM emails WHERE username = ?)
-    WHERE username = ?
-  `).bind(username, username).run();
-}
-
-async create(request) {
+async handleCreateMailbox(request, env, cfg) {
   const body = await readJson(request);
-  let username = parseMailboxInput(body.username || body.email || "", this.cfg);
+  let username = parseMailboxInput(body.username || body.email || "", cfg);
 
   if (!username) username = randomUsername();
   if (!isValidUsername(username)) {
     throw new HttpError(400, "invalid_username", "Username is invalid or reserved.");
   }
 
-  const existing = await this.get(username);
+  let existing = await this.db.getMailbox(env, username);
+  if (existing && (await this.mailboxExpiredEmpty(env, cfg, existing))) {
+    await this.wipeMailbox(env, username);
+    existing = null;
+  }
   if (existing) {
-    await this.env.DB.prepare(`
+    await env.DB.prepare(`
       UPDATE mailboxes
       SET last_seen_at = ?,
           message_count = (SELECT COUNT(*) FROM emails WHERE username = ?)
@@ -125,52 +60,126 @@ async create(request) {
     return json({
       ok: true,
       username,
-      email: username + "@" + this.cfg.domain,
+      email: username + "@" + cfg.domain,
       token: "",
       createdAt: existing.created_at,
       expiresAt: null,
       noExpiry: true,
       publicAccess: true,
       existing: true,
-      maxEmailsPerInbox: this.cfg.maxEmailsPerInbox
+      maxEmailsPerInbox: cfg.maxEmailsPerInbox
     });
   }
 
-  const createdAt = nowIso();
+  await this.access.accessGate(env, request);
 
-  await this.env.DB.prepare(`
-    INSERT INTO mailboxes (username, token_hash, created_at, expires_at, last_seen_at, label, message_count)
-    VALUES (?, ?, ?, '', ?, '', (SELECT COUNT(*) FROM emails WHERE username = ?))
-  `).bind(username, "", createdAt, createdAt, username).run();
+  const createdAt = nowIso();
+  const engine = cfg.defaultEngine === "do" && env.MAILBOX ? "do" : "turso";
+
+  await env.DB.prepare(`
+    INSERT INTO mailboxes (username, token_hash, created_at, expires_at, last_seen_at, label, message_count, engine)
+    VALUES (?, ?, ?, '', ?, '', (SELECT COUNT(*) FROM emails WHERE username = ?), ?)
+  `).bind(username, "", createdAt, createdAt, username, engine).run();
+
+  if (engine === "do") {
+    await this.callDo(env, username, "init", { createdAt });
+  }
 
   return json({
     ok: true,
     username,
-    email: username + "@" + this.cfg.domain,
+    email: username + "@" + cfg.domain,
     token: "",
     createdAt,
     expiresAt: null,
     noExpiry: true,
     publicAccess: true,
-    maxEmailsPerInbox: this.cfg.maxEmailsPerInbox
+    existing: false,
+    maxEmailsPerInbox: cfg.maxEmailsPerInbox
   }, { status: 201 });
 }
 
-async status(request) {
+async handleMailboxStatus(request, env, cfg) {
   const url = new URL(request.url);
   const username = url.searchParams.get("username") || "";
-  const auth = await this.require(request, username);
-  const stats = await this.stats(auth.username);
+  const cleanUsername = validateUsername(username, cfg);
+  const mailbox = await this.db.getMailbox(env, cleanUsername);
+  if (!mailbox) {
+    throw new HttpError(404, "mailbox_not_found", "Mailbox was not found.");
+  }
+  if (await this.mailboxExpiredEmpty(env, cfg, mailbox)) {
+    await this.wipeMailbox(env, cleanUsername);
+    throw new HttpError(404, "mailbox_not_found", "Mailbox was not found.");
+  }
+  let stats = null;
+  if (mailbox.engine === "do" && env.MAILBOX) {
+    const data = await this.callDo(env, cleanUsername, "status", {});
+    stats = data.stats;
+  } else {
+    await env.DB.prepare(`
+      UPDATE mailboxes SET last_seen_at = ? WHERE username = ?
+    `).bind(nowIso(), cleanUsername).run();
+    stats = await this.db.getMailboxStats(env, cleanUsername);
+  }
 
   return json({
     ok: true,
-    username: auth.username,
-    email: auth.username + "@" + this.cfg.domain,
-    createdAt: auth.mailbox.created_at,
+    username: cleanUsername,
+    email: cleanUsername + "@" + cfg.domain,
+    createdAt: mailbox.created_at,
     expiresAt: null,
     noExpiry: true,
     stats
   });
 }
 
+async resolveEngine(env, username) {
+  if (!env.MAILBOX) return "turso";
+  try {
+    const row = await env.DB.prepare(`
+    SELECT engine
+    FROM mailboxes
+    WHERE username = ?
+  `).bind(username).first();
+    return row && row.engine === "do" ? "do" : "turso";
+  } catch (_) {
+    return "turso";
+  }
+}
+
+async callDo(env, username, op, payload) {
+  const stub = env.MAILBOX.get(env.MAILBOX.idFromName(username));
+  const res = await stub.fetch("https://do/" + op, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (data && data.code) throw new HttpError(res.status, data.code, data.error || "Mailbox object error.");
+    throw new Error("Mailbox object error (" + res.status + ")");
+  }
+  if (data && data.ok === false && data.code) {
+    throw new HttpError(data.status || 400, data.code, data.error || "Mailbox object error.");
+  }
+  return data;
+}
+
+async mailboxExpiredEmpty(env, cfg, mailbox) {
+  if (!mailbox || mailbox.engine !== "do" || !env.MAILBOX) return false;
+  const createdMs = Date.parse(mailbox.created_at || "");
+  if (!createdMs || Date.now() - createdMs < cfg.emptyTtlHours * 60 * 60 * 1000) return false;
+  const life = await this.callDo(env, mailbox.username, "lifecycle", {});
+  if (!life || Number(life.active || 0) > 0 || Number(life.receivedTotal || 0) > 0) return false;
+  const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM emails WHERE username = ?`).bind(mailbox.username).first();
+  if (row && Number(row.n || 0) > 0) return false;
+  return true;
+}
+
+async wipeMailbox(env, username) {
+  try {
+    await this.callDo(env, username, "wipe", {});
+  } catch (_) {}
+  await env.DB.prepare(`DELETE FROM mailboxes WHERE username = ?`).bind(username).run();
+}
 }

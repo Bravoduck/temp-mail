@@ -1,8 +1,12 @@
--- Temp Mail database schema (SQLite: Cloudflare D1 or Turso/libSQL).
+-- Temp Mail registry and archive schema.
 --
--- The Worker creates and migrates this schema automatically on first use
--- (see src/db/database.js). This file is the human-readable reference and
--- can be applied manually when provisioning a database by hand.
+-- This is the SQL database reached through the DB binding (D1, or Turso
+-- when the TURSO secrets are set). It holds the mailbox registry, the
+-- archive copy of every email, and the audit log. Each mailbox's live
+-- data also lives in its own Durable Object with a matching emails
+-- table plus meta and outbox tables; the Worker creates all of it
+-- automatically, so this file is documentation and a manual bootstrap,
+-- not a required migration.
 
 CREATE TABLE IF NOT EXISTS mailboxes (
   username TEXT PRIMARY KEY,
@@ -11,28 +15,40 @@ CREATE TABLE IF NOT EXISTS mailboxes (
   expires_at TEXT DEFAULT '',
   last_seen_at TEXT,
   label TEXT DEFAULT '',
-  message_count INTEGER DEFAULT 0
+  message_count INTEGER DEFAULT 0,
+  engine TEXT DEFAULT 'turso',
+  owner_hash TEXT DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS emails (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL,
   "from" TEXT,
-  subject TEXT,
-  body TEXT,
-  html TEXT,
-  date TEXT NOT NULL,
-  raw_html TEXT,
   to_address TEXT,
   reply_to TEXT,
   message_id TEXT,
+  subject TEXT,
+  body TEXT,
+  html TEXT,
+  raw_html TEXT,
   headers TEXT,
+  date TEXT NOT NULL,
   received_at TEXT,
   is_read INTEGER DEFAULT 0,
   size INTEGER DEFAULT 0,
   has_html INTEGER DEFAULT 0,
   attachment_count INTEGER DEFAULT 0,
-  remote_image_count INTEGER DEFAULT 0
+  remote_image_count INTEGER DEFAULT 0,
+  deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT,
+  action TEXT,
+  at TEXT,
+  ip_hash TEXT,
+  detail TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_mailboxes_last_seen ON mailboxes(last_seen_at);

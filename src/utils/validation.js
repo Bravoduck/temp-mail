@@ -1,7 +1,5 @@
-/** Mailbox name validation and address parsing. */
-
 import { HttpError } from "../errors.js";
-import { normalizeDomain } from "../config.js";
+import { normalizeDomain, DEFAULT_DOMAIN } from "../config.js";
 
 export const RESERVED_USERNAMES = new Set([
   "admin",
@@ -62,4 +60,12 @@ export function parseMailboxInput(value, cfg) {
 
 export function isValidUsername(username) {
   return /^[a-z0-9][a-z0-9._-]{1,63}$/.test(username) && !RESERVED_USERNAMES.has(username);
+}
+
+export function validateUsername(username, cfg) {
+  const cleanUsername = parseMailboxInput(username, cfg);
+  if (!cleanUsername || !isValidUsername(cleanUsername)) {
+    throw new HttpError(400, "invalid_username", "Username is invalid or reserved.");
+  }
+  return cleanUsername;
 }

@@ -1,4 +1,4 @@
-/** Response constructors used by the HTTP layer. */
+import { nowIso } from "../utils/common.js";
 
 export function noStoreHeaders(extra = {}) {
   return {
@@ -16,6 +16,7 @@ export function json(data, init = {}) {
       "Content-Type": "application/json; charset=UTF-8",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
       ...(init.headers || {})
     })
   });
@@ -27,6 +28,7 @@ export function htmlResponse(body) {
       "Content-Type": "text/html; charset=UTF-8",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
       "X-Frame-Options": "DENY",
       "Content-Security-Policy": [
@@ -48,6 +50,14 @@ export function htmlResponse(body) {
   });
 }
 
+export function notFound() {
+  return json({ ok: false, error: "Not found." }, { status: 404 });
+}
+
+export function methodNotAllowed(allow) {
+  return json({ ok: false, error: "Method not allowed." }, { status: 405, headers: { Allow: allow } });
+}
+
 export async function readJson(request) {
   try {
     const type = request.headers.get("content-type") || "";
@@ -58,10 +68,3 @@ export async function readJson(request) {
   }
 }
 
-export function notFound() {
-  return json({ ok: false, error: "Not found." }, { status: 404 });
-}
-
-export function methodNotAllowed(allow) {
-  return json({ ok: false, error: "Method not allowed." }, { status: 405, headers: { Allow: allow } });
-}
