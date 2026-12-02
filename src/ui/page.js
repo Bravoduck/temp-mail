@@ -394,6 +394,7 @@ export function renderPage(cfg) {
       color: rgba(26, 26, 26, 0.88);
     }
 
+
     .sticker {
       position: absolute;
       top: -15px;
@@ -609,6 +610,7 @@ export function renderPage(cfg) {
       display: grid;
       grid-template-columns: 1fr 1fr;
       gap: 8px;
+      margin-top: 8px;
       margin-bottom: 10px;
     }
     .toolbar-filters .search {
@@ -1580,8 +1582,6 @@ export function renderPage(cfg) {
               <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             </div>
           </div>
-          <p class="desc" id="workspaceMeta" data-i18n="workspaceMetaIdle"></p>
-
           <div class="toolbar-filters">
             <input class="search" id="searchInput" type="search" data-i18n-placeholder="searchPlaceholder">
             <select class="control" id="filterSelect" aria-label="Filter">
@@ -2967,9 +2967,6 @@ export function renderPage(cfg) {
       el("activeAddressCard").classList.toggle("show", has);
       if (has) {
         el("activeEmailText").textContent = getActiveEmail();
-        el("workspaceMeta").textContent = t("workspaceMetaActive") + " " + getActiveEmail();
-      } else {
-        el("workspaceMeta").textContent = t("workspaceMetaIdle");
       }
     }
 
