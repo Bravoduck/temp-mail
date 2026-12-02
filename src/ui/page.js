@@ -1184,6 +1184,10 @@ export function renderPage(cfg) {
     }
     .key-error.show { display: block; }
     body.modal-open { overflow: hidden !important; }
+    .key-desc {
+      margin: 10px 20px 0;
+    }
+
     .key-notice {
       border: 2px dashed var(--ink);
       background: var(--blue);
@@ -1734,9 +1738,9 @@ export function renderPage(cfg) {
         <div>
           <p class="confirm-kicker" data-i18n="unlockKicker"></p>
           <h3 class="confirm-title" id="keyTitle" data-i18n="unlockTitle"></h3>
-          <p class="confirm-desc" data-i18n="unlockDesc"></p>
         </div>
       </div>
+      <p class="confirm-desc key-desc" data-i18n="unlockDesc"></p>
       <div class="key-notice" id="keyNotice" hidden></div>
       <input class="key-input" id="keyInput" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="unlockPlaceholder">
       <p class="key-error" id="keyError"></p>
